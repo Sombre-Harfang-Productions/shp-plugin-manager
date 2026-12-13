@@ -20,6 +20,7 @@ private:
     void applyToUi();
     void saveFromUi();
     void pickCustomDir();
+    void pickLibrariesDir();
 
     Settings& settings;
 
@@ -29,6 +30,12 @@ private:
     juce::ToggleButton scopeCustBtn { "Custom path" };
     juce::Label    customPathDisplay;
     juce::TextButton browseBtn      { "Browse..." };
+
+    juce::Label      libLabel        { {}, "SAMPLE LIBRARIES (DECENTSAMPLER)" };
+    juce::Label      libPathDisplay;
+    juce::TextButton libBrowseBtn    { "Browse..." };
+    juce::Label      libPasswordLabel { {}, "Password" };
+    juce::TextEditor libPasswordEditor;
 
     juce::TextButton changelogBtn { "Changelog" };
     juce::TextButton saveBtn      { "Save" };

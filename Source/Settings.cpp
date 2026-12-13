@@ -6,6 +6,8 @@ constexpr const char* kKeyScope        = "installScope";
 constexpr const char* kKeyCustomPath   = "customInstallPath";
 constexpr const char* kKeyGithubToken  = "githubToken";
 constexpr const char* kKeyRegistryUrl  = "registryUrl";
+constexpr const char* kKeyLibrariesPath   = "librariesPath";
+constexpr const char* kKeyLibraryPassword = "libraryPassword";
 }
 
 Settings::Settings()
@@ -37,6 +39,11 @@ void Settings::load()
 
     githubToken = props.getValue (kKeyGithubToken, {});
 
+    const auto lp = props.getValue (kKeyLibrariesPath, {});
+    if (lp.isNotEmpty())
+        librariesPath = juce::File (lp);
+    libraryPassword = props.getValue (kKeyLibraryPassword, {});
+
     const auto rurl = props.getValue (kKeyRegistryUrl, registryUrl);
     if (rurl.isNotEmpty())
         registryUrl = rurl;
@@ -49,6 +56,8 @@ void Settings::save()
     props.setValue (kKeyCustomPath, customPath.getFullPathName());
     props.setValue (kKeyGithubToken, githubToken);
     props.setValue (kKeyRegistryUrl, registryUrl);
+    props.setValue (kKeyLibrariesPath, librariesPath.getFullPathName());
+    props.setValue (kKeyLibraryPassword, libraryPassword);
     props.saveIfNeeded();
 }
 
@@ -80,6 +89,17 @@ juce::File Settings::getStateDir()
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
         .getChildFile ("SHP")
         .getChildFile ("manager");
+}
+
+juce::File Settings::getDefaultLibrariesDir()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+        .getChildFile ("SHP Libraries");
+}
+
+juce::File Settings::getLibrariesPath() const
+{
+    return librariesPath.getFullPathName().isNotEmpty() ? librariesPath : getDefaultLibrariesDir();
 }
 
 juce::File Settings::getInstallPath() const

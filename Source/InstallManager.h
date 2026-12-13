@@ -16,6 +16,7 @@ struct InstallProgress
     enum class Stage
     {
         queued,
+        verifying,          // libraries: checking which local files are up to date
         downloading,
         extracting,
         copying,
@@ -45,6 +46,15 @@ public:
 
 private:
     void runInstallJob (RegistryPlugin plugin, ProgressCallback onProgress);
+    void runLibraryInstallJob (RegistryPlugin library, ProgressCallback onProgress);
+
+    // Downloads url into `part`, resuming from its current size when the server allows it.
+    static bool downloadResumable (const juce::URL& url,
+                                   const juce::File& part,
+                                   juce::int64 expectedSize,
+                                   const juce::String& authHeader,
+                                   std::function<void (juce::int64)> onBytes,
+                                   juce::String& outError);
 
     static juce::File downloadAsset (const juce::URL& assetUrl,
                                      const juce::File& targetFile,

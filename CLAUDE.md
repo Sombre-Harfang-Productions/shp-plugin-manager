@@ -18,10 +18,10 @@ Output: `build/SHPPluginManager_artefacts/Release/SHP Plugin Manager.exe`
 
 **Key classes** (this folder):
 - `MainComponent` — UI shell, hosts cards + Settings page + update banner
-- `RegistryClient` — fetches manifest from `shp-plugin-registry`, fetches Releases from `shp-builds`
-- `InstallManager` — async download/extract/copy/record state machine
+- `RegistryClient` — fetches manifest from `shp-plugin-registry`, fetches Releases from `shp-builds`, and each sample library's `index.json` from `shp-libraries.gabtech.ca` (HTTP Basic auth, user `shp`)
+- `InstallManager` — async download/extract/copy/record state machine; for sample libraries, per-file delta sync (sha256, resumable `Range` downloads, stale-file cleanup)
 - `UpdateChecker` — self-update check against `shp-plugin-manager` Releases
-- `Settings` — install scope (user/system/custom), GitHub PAT, registry URL
+- `Settings` — install scope (user/system/custom), GitHub PAT, registry URL, libraries folder + library password
 - `ElevationHelper` — UAC `runas` helper for Program Files installs
 - `ShpLookAndFeel` + `Theme.h` — visual identity (palette + fonts)
 
@@ -31,3 +31,4 @@ Output: `build/SHPPluginManager_artefacts/Release/SHP Plugin Manager.exe`
 - `%APPDATA%\SHP\manager\state.json` — installed plugins record
 - `%APPDATA%\SHP\manager\SHPPluginManager.settings` — user prefs
 - Default VST3 install location: `%LOCALAPPDATA%\Programs\Common\VST3\<Plugin>.vst3\`
+- Default sample-library location: `Documents\SHP Libraries\<folder_name>\` — each holds a hidden `.shp-library.json` (path → sha256 of what the manager installed)

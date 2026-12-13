@@ -3,6 +3,14 @@
 #include <JuceHeader.h>
 #include "PluginInfo.h"
 
+// One file of a sample library, as listed in the server's index.json.
+struct LibraryFile
+{
+    juce::String path;              // relative, '/'-separated (e.g. "Samples/Mic A/C3.flac")
+    juce::int64  size { 0 };
+    juce::String sha256;            // lowercase hex
+};
+
 struct RegistryPlugin
 {
     juce::String id;
@@ -23,6 +31,14 @@ struct RegistryPlugin
     juce::String releaseError;      // human-readable error message (e.g. rate limit, no release)
 
     std::vector<ChangelogEntry> changelog;  // all versions, latest first
+
+    // Sample libraries (DecentSampler) — listed under "libraries" in the manifest and
+    // served file-by-file from the SHP libraries server instead of GitHub Releases.
+    bool         isLibrary { false };
+    juce::String indexUrl;          // https://shp-libraries.gabtech.ca/<slug>/index.json
+    juce::String folderName;        // folder created inside the libraries directory
+    std::vector<LibraryFile> libraryFiles;  // resolved from index.json
+    juce::int64  libraryTotalSize { 0 };
 };
 
 struct RegistryFetchResult
@@ -45,14 +61,26 @@ public:
 
     void setManifestUrl (juce::String url) { manifestUrl = std::move (url); }
     void setGithubToken (juce::String token) { githubToken = std::move (token); }
+    void setLibraryPassword (juce::String pw) { libraryPassword = std::move (pw); }
+
+    // "Authorization: Basic …\r\n" header line for the libraries server.
+    static juce::String libraryAuthHeader (const juce::String& password);
 
 private:
     static RegistryFetchResult fetchBlocking (juce::String manifestUrl,
-                                              juce::String githubToken);
+                                              juce::String githubToken,
+                                              juce::String libraryPassword);
 
     static juce::String httpGet (const juce::URL& url,
                                  const juce::String& githubToken,
                                  juce::String& outError);
+
+    static juce::String httpGetWithHeaders (const juce::URL& url,
+                                            const juce::String& headers,
+                                            juce::String& outError);
+
+    static void resolveLibraryIndex (RegistryPlugin& library,
+                                     const juce::String& libraryPassword);
 
     static bool parseManifest (const juce::String& json,
                                std::vector<RegistryPlugin>& outPlugins,
@@ -64,6 +92,7 @@ private:
     juce::String manifestUrl
         { "https://raw.githubusercontent.com/Sombre-Harfang-Productions/shp-plugin-registry/main/manifest.json" };
     juce::String githubToken;
+    juce::String libraryPassword;
 
     juce::ThreadPool pool { 1 };
 
