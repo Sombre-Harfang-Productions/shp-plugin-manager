@@ -34,6 +34,19 @@ SettingsPage::SettingsPage (Settings& s) : settings (s)
 {
     styleSectionLabel (pathLabel);
     styleValueLabel (customPathDisplay);
+    styleSectionLabel (libLabel);
+    styleValueLabel (libPathDisplay);
+    styleValueLabel (libPasswordLabel);
+    styleEditor (libPasswordEditor);
+    libPasswordEditor.setPasswordCharacter ((juce::juce_wchar) 0x2022);
+    libPasswordEditor.setTextToShowWhenEmpty ("Password for shp-libraries.gabtech.ca", dust);
+
+    addAndMakeVisible (libLabel);
+    addAndMakeVisible (libPathDisplay);
+    addAndMakeVisible (libBrowseBtn);
+    addAndMakeVisible (libPasswordLabel);
+    addAndMakeVisible (libPasswordEditor);
+    libBrowseBtn.onClick = [this] { pickLibrariesDir(); };
 
     for (auto* t : { &scopeUserBtn, &scopeSysBtn, &scopeCustBtn })
     {
@@ -106,6 +119,9 @@ void SettingsPage::applyToUi()
     if (cp.isEmpty())
         cp = Settings::getUserLocalVst3Dir().getFullPathName();
     customPathDisplay.setText (cp, juce::dontSendNotification);
+
+    libPathDisplay.setText (settings.getLibrariesPath().getFullPathName(), juce::dontSendNotification);
+    libPasswordEditor.setText (settings.getLibraryPassword(), false);
 }
 
 void SettingsPage::saveFromUi()
@@ -115,6 +131,8 @@ void SettingsPage::saveFromUi()
     if (scopeCustBtn.getToggleState())  settings.setInstallScope (Settings::InstallScope::custom);
 
     settings.setCustomInstallPath (juce::File (customPathDisplay.getText()));
+    settings.setLibrariesPath (juce::File (libPathDisplay.getText()));
+    settings.setLibraryPassword (libPasswordEditor.getText().trim());
 
     settings.save();
 }
@@ -138,6 +156,25 @@ void SettingsPage::pickCustomDir()
                 customPathDisplay.setText (f.getFullPathName(), juce::dontSendNotification);
                 scopeCustBtn.setToggleState (true, juce::dontSendNotification);
             }
+        });
+}
+
+void SettingsPage::pickLibrariesDir()
+{
+    auto initial = juce::File (libPathDisplay.getText());
+    if (! initial.isDirectory())
+        initial = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+
+    auto chooser = std::make_shared<juce::FileChooser> (
+        "Pick the folder where sample libraries are installed", initial);
+
+    chooser->launchAsync (juce::FileBrowserComponent::openMode
+                          | juce::FileBrowserComponent::canSelectDirectories,
+        [this, chooser] (const juce::FileChooser&)
+        {
+            auto f = chooser->getResult();
+            if (f.isDirectory())
+                libPathDisplay.setText (f.getFullPathName(), juce::dontSendNotification);
         });
 }
 
@@ -189,5 +226,19 @@ void SettingsPage::resized()
         browseBtn.setBounds (r.removeFromRight (110).withSizeKeepingCentre (100, 24));
         customPathDisplay.setBounds (r.reduced (4));
         bounds.removeFromTop (12);
+    }
+
+    bounds.removeFromTop (8);
+    place (libLabel, 18);
+    {
+        auto r = bounds.removeFromTop (28);
+        libBrowseBtn.setBounds (r.removeFromRight (110).withSizeKeepingCentre (100, 24));
+        libPathDisplay.setBounds (r.reduced (4));
+        bounds.removeFromTop (6);
+    }
+    {
+        auto r = bounds.removeFromTop (28);
+        libPasswordLabel.setBounds (r.removeFromLeft (90).reduced (4));
+        libPasswordEditor.setBounds (r.removeFromLeft (320).reduced (0, 2));
     }
 }

@@ -148,6 +148,7 @@ void MainComponent::showSettings (bool show)
         {
             registry.setManifestUrl (settings.getRegistryUrl());
             registry.setGithubToken (settings.getGithubToken());
+            registry.setLibraryPassword (settings.getLibraryPassword());
             startFetch();
         };
         addAndMakeVisible (*settingsPage);
@@ -201,6 +202,18 @@ PluginInfo MainComponent::toPluginInfo (const RegistryPlugin& r) const
 
     info.changelog = r.changelog;
 
+    if (r.isLibrary)
+    {
+        juce::String extra;
+        if (r.releaseError.isNotEmpty())
+            extra = r.releaseError;
+        else if (r.libraryTotalSize > 0)
+            extra = juce::String ((double) r.libraryTotalSize / 1.0e9, 2) + " GB";
+
+        info.description = "[Library] " + info.description
+                         + (extra.isNotEmpty() ? juce::String::fromUTF8 ("  \xc2\xb7  ") + extra : juce::String());
+    }
+
     juce::String targetVersion = info.installedVersion.isNotEmpty() ? info.installedVersion : info.latestVersion;
     if (targetVersion.isNotEmpty() && r.githubRepo.isNotEmpty())
     {
@@ -230,6 +243,7 @@ void MainComponent::startFetch()
 
     registry.setManifestUrl (settings.getRegistryUrl());
     registry.setGithubToken (settings.getGithubToken());
+    registry.setLibraryPassword (settings.getLibraryPassword());
 
     registry.fetch ([this] (RegistryFetchResult result)
     {
@@ -277,7 +291,7 @@ void MainComponent::rebuildCards()
     {
         auto info = toPluginInfo (r);
         ++totalCount;
-        if (info.status == PluginInfo::Status::notInstalled)    ++installableCount;
+        if (info.status == PluginInfo::Status::notInstalled && ! r.isLibrary) ++installableCount;
         if (info.status == PluginInfo::Status::updateAvailable) ++updatableCount;
         if (info.status == PluginInfo::Status::upToDate
             || info.status == PluginInfo::Status::updateAvailable) ++installedCount;
@@ -307,6 +321,8 @@ void MainComponent::runBulkAction (bool updatesOnly)
     for (auto& [id, r] : manifestByPluginId)
     {
         auto info = toPluginInfo (r);
+        if (! updatesOnly && r.isLibrary)
+            continue;   // libraries are big: install them one by one, on purpose
         if (updatesOnly ? info.status == PluginInfo::Status::updateAvailable
                         : info.status == PluginInfo::Status::notInstalled)
             queue->push_back (id);
@@ -412,6 +428,24 @@ void MainComponent::handleCardAction (const PluginInfo& info)
             installer.install (plugin, onProgress);
             break;
         case PluginInfo::Status::upToDate:
+            if (plugin.isLibrary)
+            {
+                const auto folder = tracker.get (info.id) ? tracker.get (info.id)->installPath
+                                                          : settings.getLibrariesPath().getChildFile (plugin.folderName).getFullPathName();
+                juce::NativeMessageBox::showAsync (juce::MessageBoxOptions()
+                    .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                    .withTitle ("Uninstall " + plugin.name)
+                    .withMessage ("Delete the library folder and all its samples?\n\n" + folder)
+                    .withButton ("Delete")
+                    .withButton ("Cancel")
+                    .withAssociatedComponent (this),
+                    [this, id = info.id, onProgress] (int buttonIndex)
+                    {
+                        if (buttonIndex == 0)
+                            installer.uninstall (id, {}, onProgress);
+                    });
+                break;
+            }
             installer.uninstall (info.id, plugin.vst3BundleName, onProgress);
             break;
         case PluginInfo::Status::noRelease:
@@ -454,7 +488,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (dimBone);
     g.setFont (monoFont (10.5f));
     auto subtitleRow = titleArea.removeFromTop (16);
-    g.drawText ("Install, update, and manage your SHP VST3 suite",
+    g.drawText ("Install, update, and manage your SHP VST3 suite and sample libraries",
                 subtitleRow, juce::Justification::centredLeft, true);
 
     g.setColour (dust);

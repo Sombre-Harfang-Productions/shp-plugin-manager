@@ -15,6 +15,27 @@ juce::String expandPattern (const juce::String& pattern, const juce::String& ver
 {
     return pattern.replace ("{version}", version);
 }
+
+constexpr const char* kLibraryUser = "shp";
+
+// Index paths come from the server: refuse anything that could escape the library folder.
+bool isSafeRelativePath (const juce::String& p)
+{
+    if (p.isEmpty() || p.startsWithChar ('/') || p.containsChar ('\\') || p.containsChar (':'))
+        return false;
+
+    for (auto& seg : juce::StringArray::fromTokens (p, "/", ""))
+        if (seg.isEmpty() || seg == "." || seg == "..")
+            return false;
+
+    return true;
+}
+}
+
+juce::String RegistryClient::libraryAuthHeader (const juce::String& password)
+{
+    const auto creds = juce::String (kLibraryUser) + ":" + password;
+    return "Authorization: Basic " + juce::Base64::toBase64 (creds) + "\r\n";
 }
 
 RegistryClient::RegistryClient() = default;
@@ -24,10 +45,11 @@ void RegistryClient::fetch (FetchCallback callback)
 {
     auto manifestUrlCopy = manifestUrl;
     auto tokenCopy = githubToken;
+    auto passwordCopy = libraryPassword;
 
-    pool.addJob ([manifestUrlCopy, tokenCopy, cb = std::move (callback)]() mutable
+    pool.addJob ([manifestUrlCopy, tokenCopy, passwordCopy, cb = std::move (callback)]() mutable
     {
-        auto result = fetchBlocking (manifestUrlCopy, tokenCopy);
+        auto result = fetchBlocking (manifestUrlCopy, tokenCopy, passwordCopy);
 
         juce::MessageManager::callAsync ([cb = std::move (cb), result = std::move (result)]() mutable
         {
@@ -37,7 +59,8 @@ void RegistryClient::fetch (FetchCallback callback)
 }
 
 RegistryFetchResult RegistryClient::fetchBlocking (juce::String manifestUrl,
-                                                   juce::String githubToken)
+                                                   juce::String githubToken,
+                                                   juce::String libraryPassword)
 {
     RegistryFetchResult result;
 
@@ -47,7 +70,9 @@ RegistryFetchResult RegistryClient::fetchBlocking (juce::String manifestUrl,
     juce::String fetchError;
     const auto manifestJson = httpGet (url, githubToken, fetchError);
 
-    juce::File logFile ("C:\\Users\\Jotnar\\AppData\\Roaming\\SHP\\manager\\debug.log");
+    auto logFile = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                       .getChildFile ("SHP").getChildFile ("manager").getChildFile ("debug.log");
+    logFile.getParentDirectory().createDirectory();
     logFile.replaceWithText ("URL: " + url.toString(true) + "\nError: " + fetchError + "\nJSON:\n" + manifestJson);
 
     if (manifestJson.isEmpty())
@@ -67,7 +92,12 @@ RegistryFetchResult RegistryClient::fetchBlocking (juce::String manifestUrl,
     result.manifestOk = true;
 
     for (auto& plugin : result.plugins)
-        resolveLatestRelease (plugin, githubToken);
+    {
+        if (plugin.isLibrary)
+            resolveLibraryIndex (plugin, libraryPassword);
+        else
+            resolveLatestRelease (plugin, githubToken);
+    }
 
     return result;
 }
@@ -82,6 +112,13 @@ juce::String RegistryClient::httpGet (const juce::URL& url,
     if (githubToken.isNotEmpty())
         headers << "Authorization: Bearer " << githubToken << "\r\n";
 
+    return httpGetWithHeaders (url, headers, outError);
+}
+
+juce::String RegistryClient::httpGetWithHeaders (const juce::URL& url,
+                                                 const juce::String& headers,
+                                                 juce::String& outError)
+{
     int statusCode = 0;
     juce::StringPairArray responseHeaders;
 
@@ -147,7 +184,95 @@ bool RegistryClient::parseManifest (const juce::String& json,
             outPlugins.push_back (std::move (p));
     }
 
+    // Optional (added after schema v2 shipped; older managers simply ignore it).
+    if (auto* libraries = root.getProperty ("libraries", {}).getArray())
+    {
+        for (auto& v : *libraries)
+        {
+            RegistryPlugin p;
+            p.isLibrary   = true;
+            p.id          = v.getProperty ("id", {}).toString();
+            p.slug        = v.getProperty ("slug", {}).toString();
+            p.name        = v.getProperty ("name", {}).toString();
+            p.category    = v.getProperty ("category", "sample-library").toString();
+            p.indexUrl    = v.getProperty ("index_url", {}).toString();
+            p.folderName  = v.getProperty ("folder_name", {}).toString().trim();
+            p.description = v.getProperty ("description", {}).toString();
+            p.iconUrl     = v.getProperty ("icon_url", {}).toString();
+
+            if (p.folderName.isEmpty())
+                p.folderName = p.name;
+
+            // folder_name becomes a directory under the libraries path: one plain segment only.
+            const bool folderOk = isSafeRelativePath (p.folderName) && ! p.folderName.containsChar ('/');
+
+            if (p.id.isNotEmpty() && p.indexUrl.startsWithIgnoreCase ("https://") && folderOk)
+                outPlugins.push_back (std::move (p));
+        }
+    }
+
     return true;
+}
+
+void RegistryClient::resolveLibraryIndex (RegistryPlugin& library,
+                                          const juce::String& libraryPassword)
+{
+    if (libraryPassword.isEmpty())
+    {
+        library.releaseError = "Enter the library password in Settings";
+        return;
+    }
+
+    juce::String headers;
+    headers << "User-Agent: " << kUserAgent << "\r\n";
+    headers << "Accept: application/json\r\n";
+    headers << libraryAuthHeader (libraryPassword);
+
+    juce::String err;
+    const auto json = httpGetWithHeaders (juce::URL (library.indexUrl), headers, err);
+    if (json.isEmpty())
+    {
+        library.releaseError = err.contains ("HTTP 401") ? "Wrong library password (check Settings)"
+                             : err.contains ("HTTP 404") ? "Library not published yet"
+                             : (err.isNotEmpty() ? err : "Empty library index");
+        return;
+    }
+
+    auto root = juce::JSON::parse (json);
+    auto* files = root.getProperty ("files", {}).getArray();
+    const auto version = root.getProperty ("version", {}).toString().trim();
+    if (! root.isObject() || files == nullptr || version.isEmpty())
+    {
+        library.releaseError = "Invalid library index";
+        return;
+    }
+
+    for (auto& f : *files)
+    {
+        LibraryFile lf;
+        lf.path   = f.getProperty ("path", {}).toString();
+        lf.size   = (juce::int64) f.getProperty ("size", 0);
+        lf.sha256 = f.getProperty ("sha256", {}).toString().toLowerCase();
+
+        if (! isSafeRelativePath (lf.path) || lf.sha256.length() != 64 || lf.size < 0)
+        {
+            library.releaseError = "Invalid entry in library index: " + lf.path;
+            library.libraryFiles.clear();
+            return;
+        }
+
+        library.libraryTotalSize += lf.size;
+        library.libraryFiles.push_back (std::move (lf));
+    }
+
+    library.latestVersion = version;
+
+    ChangelogEntry entry;
+    entry.version = version;
+    entry.date    = root.getProperty ("generated_at", {}).toString().substring (0, 10);
+    entry.body    = root.getProperty ("notes", {}).toString().trim();
+    if (entry.body.isNotEmpty())
+        library.changelog.push_back (std::move (entry));
 }
 
 void RegistryClient::resolveLatestRelease (RegistryPlugin& plugin,

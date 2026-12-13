@@ -83,6 +83,7 @@ target_link_libraries(SHPPluginManager
         ManagerAssets
         juce::juce_gui_extra
         juce::juce_gui_basics
+        juce::juce_cryptography
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
