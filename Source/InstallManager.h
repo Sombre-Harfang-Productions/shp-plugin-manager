@@ -44,9 +44,26 @@ public:
                     const juce::String& vst3BundleName,
                     ProgressCallback onProgress);
 
+    // Removes the skill folders a Claude Code skills package installed, and its package copy.
+    void uninstallSkills (RegistryPlugin plugin, ProgressCallback onProgress);
+
+    // Where Claude Code reads user skills: %CLAUDE_CONFIG_DIR%\skills, else ~/.claude/skills.
+    static juce::File getClaudeSkillsDir();
+
+    // Copy of an installed skills package (README, scripts, list of installed skills).
+    static juce::File getPackageDir (const juce::String& slug);
+
 private:
     void runInstallJob (RegistryPlugin plugin, ProgressCallback onProgress);
     void runLibraryInstallJob (RegistryPlugin library, ProgressCallback onProgress);
+
+    // Installs a skills package from its extracted archive. Returns an empty string on
+    // success, else an error message (detail in outDetail).
+    juce::String installClaudeSkills (const RegistryPlugin& plugin,
+                                      const juce::File& extractDir,
+                                      juce::String& outDetail);
+
+    static juce::Array<juce::File> findSkillDirs (const juce::File& dir);
 
     // Downloads url into `part`, resuming from its current size when the server allows it.
     static bool downloadResumable (const juce::URL& url,

@@ -211,6 +211,32 @@ bool RegistryClient::parseManifest (const juce::String& json,
         }
     }
 
+    // Optional, like "libraries": Claude Code skills packages (older managers ignore it).
+    if (auto* skills = root.getProperty ("skills", {}).getArray())
+    {
+        for (auto& v : *skills)
+        {
+            RegistryPlugin p;
+            p.isClaudeSkills = true;
+            p.id           = v.getProperty ("id", {}).toString();
+            p.slug         = v.getProperty ("slug", {}).toString();
+            p.name         = v.getProperty ("name", {}).toString();
+            p.category     = v.getProperty ("category", "claude-skills").toString();
+            p.githubRepo   = v.getProperty ("github_repo", {}).toString();
+            p.tagPrefix    = v.getProperty ("tag_prefix", {}).toString();
+            p.assetPattern = v.getProperty ("asset_pattern", {}).toString();
+            p.description  = v.getProperty ("description", {}).toString();
+            p.iconUrl      = v.getProperty ("icon_url", {}).toString();
+
+            // slug names the package folder under %APPDATA%\SHP\manager\packages.
+            const bool slugOk = p.slug.isNotEmpty()
+                             && p.slug.containsOnly ("abcdefghijklmnopqrstuvwxyz0123456789-_");
+
+            if (p.id.isNotEmpty() && p.githubRepo.isNotEmpty() && p.assetPattern.isNotEmpty() && slugOk)
+                outPlugins.push_back (std::move (p));
+        }
+    }
+
     return true;
 }
 
