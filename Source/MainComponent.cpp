@@ -225,7 +225,7 @@ PluginInfo MainComponent::toPluginInfo (const RegistryPlugin& r) const
     }
 
     if (r.isClaudeSkills)
-        info.description = "[Claude Code] " + info.description;
+        info.description = "[Claude Code / Gemini] " + info.description;
 
     juce::String targetVersion = info.installedVersion.isNotEmpty() ? info.installedVersion : info.latestVersion;
     if (targetVersion.isNotEmpty() && r.githubRepo.isNotEmpty())
@@ -397,7 +397,7 @@ void MainComponent::runBulkAction (bool updatesOnly)
         if (! updatesOnly && r.isLibrary)
             continue;   // libraries are big: install them one by one, on purpose
         if (! updatesOnly && r.isClaudeSkills)
-            continue;   // only useful with Claude Code: opt in one by one
+            continue;   // only useful with an AI agent: opt in one by one
         if (updatesOnly ? info.status == PluginInfo::Status::updateAvailable
                         : info.status == PluginInfo::Status::notInstalled)
             queue->push_back (id);

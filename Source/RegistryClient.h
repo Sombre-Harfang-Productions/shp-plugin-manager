@@ -40,9 +40,9 @@ struct RegistryPlugin
     std::vector<LibraryFile> libraryFiles;  // resolved from index.json
     juce::int64  libraryTotalSize { 0 };
 
-    // Claude Code skills packages — listed under "skills" in the manifest. Released on
+    // Agent skills packages (Claude Code, Gemini) — listed under "skills" in the manifest. Released on
     // GitHub like plugins, but the zip holds skill folders (each with a SKILL.md) that
-    // are installed into ~/.claude/skills instead of the VST3 directory.
+    // are installed into ~/.claude/skills and ~/.agents/skills instead of the VST3 directory.
     bool         isClaudeSkills { false };
     juce::String installDir;        // "install_dir": common folder for the package content
                                     // (e.g. C:\SHP\AIMixingAssistant); empty = %APPDATA% package copy

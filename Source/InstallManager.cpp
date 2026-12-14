@@ -241,7 +241,7 @@ void InstallManager::runInstallJob (RegistryPlugin plugin, ProgressCallback onPr
         InstallProgress done;
         done.pluginId = plugin.id;
         done.stage    = InstallProgress::Stage::done;
-        done.message  = "Installed v" + plugin.latestVersion + " (restart Claude Code)";
+        done.message  = "Installed v" + plugin.latestVersion + " (restart your AI agent)";
         post (onProgress, done);
         return;
     }
@@ -714,11 +714,12 @@ bool InstallManager::downloadResumable (const juce::URL& url,
     return true;
 }
 
-// ── Claude Code skills packages ─────────────────────────────────────────────
+// ── Agent skills packages (Claude Code, Gemini) ─────────────────────────────
 //
 // A skills package is a zip whose top folder holds skill folders (each with a SKILL.md)
 // and, optionally, files for a common folder (shared CLAUDE.md, work and config folders).
-// - every skill folder is merge-copied into ~/.claude/skills, where Claude Code finds it;
+// - every skill folder is merge-copied into ~/.claude/skills (Claude Code) and
+//   ~/.agents/skills (shared folder of Antigravity and Gemini CLI): all read the same SKILL.md format;
 // - the whole package is merge-copied into the package dir (manifest install_dir).
 // Merge copies never delete what the user added. The package dir keeps two lists, the
 // skills and the files the package delivered, so an update removes only files dropped
@@ -773,6 +774,18 @@ juce::File InstallManager::getClaudeSkillsDir()
     return juce::File::getSpecialLocation (juce::File::userHomeDirectory)
         .getChildFile (".claude")
         .getChildFile ("skills");
+}
+
+juce::File InstallManager::getSharedAgentSkillsDir()
+{
+    return juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+        .getChildFile (".agents")
+        .getChildFile ("skills");
+}
+
+juce::Array<juce::File> InstallManager::getAgentSkillsDirs()
+{
+    return { getClaudeSkillsDir(), getSharedAgentSkillsDir() };
 }
 
 juce::File InstallManager::getLegacyPackageDir (const juce::String& slug)
@@ -847,25 +860,27 @@ juce::String InstallManager::installClaudeSkills (const RegistryPlugin& plugin,
             packageRoot = top[0];
     }
 
-    // ── 1. Skills → ~/.claude/skills ────────────────────────────────────────
-    const auto skillsRoot = getClaudeSkillsDir();
-    if (! skillsRoot.createDirectory())
-    {
-        outDetail = skillsRoot.getFullPathName();
-        return "Could not create the Claude Code skills folder.";
-    }
-
+    // ── 1. Skills → ~/.claude/skills and ~/.agents/skills ───────────────────
     juce::StringArray installed;
-    for (auto& src : skillDirs)
+    for (auto& skillsRoot : getAgentSkillsDirs())
     {
-        const auto dest = skillsRoot.getChildFile (src.getFileName());
-        if (! src.copyDirectoryTo (dest))
+        if (! skillsRoot.createDirectory())
         {
-            outDetail = "Target: " + dest.getFullPathName()
-                      + "\nA file may be open in another program.";
-            return "Copy failed for skill " + src.getFileName() + ".";
+            outDetail = skillsRoot.getFullPathName();
+            return "Could not create the skills folder " + skillsRoot.getFullPathName() + ".";
         }
-        installed.add (src.getFileName());
+
+        for (auto& src : skillDirs)
+        {
+            const auto dest = skillsRoot.getChildFile (src.getFileName());
+            if (! src.copyDirectoryTo (dest))
+            {
+                outDetail = "Target: " + dest.getFullPathName()
+                          + "\nA file may be open in another program.";
+                return "Copy failed for skill " + src.getFileName() + ".";
+            }
+            installed.addIfNotAlreadyThere (src.getFileName());
+        }
     }
 
     // ── 2. Package content → package dir ────────────────────────────────────
@@ -939,16 +954,18 @@ void InstallManager::uninstallSkills (RegistryPlugin plugin, ProgressCallback on
         names.mergeArray (readList (packageDir.getChildFile (kLegacySkillsFile)));
         names.mergeArray (readList (legacyDir.getChildFile (kLegacySkillsFile)));
 
-        const auto skillsRoot = getClaudeSkillsDir();
         bool ok = true;
-        for (auto& name : names)
+        for (auto& skillsRoot : getAgentSkillsDirs())
         {
-            if (sanitize (name) != name || name == "." || name == "..")
-                continue;   // never follow an odd name out of the skills folder
+            for (auto& name : names)
+            {
+                if (sanitize (name) != name || name == "." || name == "..")
+                    continue;   // never follow an odd name out of the skills folder
 
-            const auto dir = skillsRoot.getChildFile (name);
-            if (dir.isDirectory() && dir.getChildFile ("SKILL.md").existsAsFile())
-                ok = dir.deleteRecursively() && ok;
+                const auto dir = skillsRoot.getChildFile (name);
+                if (dir.isDirectory() && dir.getChildFile ("SKILL.md").existsAsFile())
+                    ok = dir.deleteRecursively() && ok;
+            }
         }
 
         if (packageDir == legacyDir)
@@ -980,8 +997,8 @@ void InstallManager::uninstallSkills (RegistryPlugin plugin, ProgressCallback on
         InstallProgress done; done.pluginId = plugin.id;
         done.stage   = ok ? InstallProgress::Stage::done : InstallProgress::Stage::failed;
         done.message = ok ? "Uninstalled." : "Could not delete every installed file.";
-        if (! ok) done.errorDetail = "Close Claude Code and anything using " + skillsRoot.getFullPathName()
-                                   + " or " + packageDir.getFullPathName() + ", then retry.";
+        if (! ok) done.errorDetail = "Close your AI agents and anything using their skills folders or "
+                                   + packageDir.getFullPathName() + ", then retry.";
         post (onProgress, done);
     });
 }
