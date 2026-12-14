@@ -715,10 +715,53 @@ bool InstallManager::downloadResumable (const juce::URL& url,
 }
 
 // ── Claude Code skills packages ─────────────────────────────────────────────
+//
+// A skills package is a zip whose top folder holds skill folders (each with a SKILL.md)
+// and, optionally, files for a common folder (shared CLAUDE.md, work and config folders).
+// - every skill folder is merge-copied into ~/.claude/skills, where Claude Code finds it;
+// - the whole package is merge-copied into the package dir (manifest install_dir).
+// Merge copies never delete what the user added. The package dir keeps two lists, the
+// skills and the files the package delivered, so an update removes only files dropped
+// from the package and an uninstall removes only what the manager put there.
 
 namespace
 {
-constexpr const char* kInstalledSkillsFile = "installed-skills.txt";
+constexpr const char* kInstalledSkillsFile = ".shp-installed-skills.txt";
+constexpr const char* kPackageFilesFile    = ".shp-package-files.txt";
+constexpr const char* kLegacySkillsFile    = "installed-skills.txt";   // manager 0.2.2
+
+juce::StringArray readList (const juce::File& f)
+{
+    juce::StringArray lines;
+    lines.addLines (f.loadFileAsString());
+    lines.trim();
+    lines.removeEmptyStrings();
+    return lines;
+}
+
+// Relative path from the list → file inside root, or {} if it would leave root.
+juce::File childFromList (const juce::File& root, const juce::String& rel)
+{
+    if (rel.isEmpty() || rel.contains ("..") || rel.containsChar (':')
+        || rel.startsWithChar ('/') || rel.startsWithChar ('\\'))
+        return {};
+    const auto f = root.getChildFile (rel.replaceCharacter ('\\', '/'));
+    return f.isAChildOf (root) ? f : juce::File();
+}
+
+// Deletes empty folders under root, deepest first (root itself is kept).
+void removeEmptyDirs (const juce::File& root)
+{
+    juce::Array<juce::File> dirs;
+    root.findChildFiles (dirs, juce::File::findDirectories, true);
+    std::sort (dirs.begin(), dirs.end(), [] (const juce::File& a, const juce::File& b)
+    {
+        return a.getFullPathName().length() > b.getFullPathName().length();
+    });
+    for (auto& d : dirs)
+        if (d.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
+            d.deleteFile();
+}
 }
 
 juce::File InstallManager::getClaudeSkillsDir()
@@ -732,11 +775,18 @@ juce::File InstallManager::getClaudeSkillsDir()
         .getChildFile ("skills");
 }
 
-juce::File InstallManager::getPackageDir (const juce::String& slug)
+juce::File InstallManager::getLegacyPackageDir (const juce::String& slug)
 {
     return VersionTracker::getStateFile().getParentDirectory()
         .getChildFile ("packages")
         .getChildFile (sanitize (slug));
+}
+
+juce::File InstallManager::getPackageDir (const RegistryPlugin& plugin)
+{
+    if (plugin.installDir.isNotEmpty())
+        return juce::File (plugin.installDir);
+    return getLegacyPackageDir (plugin.slug);
 }
 
 juce::Array<juce::File> InstallManager::findSkillDirs (const juce::File& dir)
@@ -797,6 +847,7 @@ juce::String InstallManager::installClaudeSkills (const RegistryPlugin& plugin,
             packageRoot = top[0];
     }
 
+    // ── 1. Skills → ~/.claude/skills ────────────────────────────────────────
     const auto skillsRoot = getClaudeSkillsDir();
     if (! skillsRoot.createDirectory())
     {
@@ -807,8 +858,6 @@ juce::String InstallManager::installClaudeSkills (const RegistryPlugin& plugin,
     juce::StringArray installed;
     for (auto& src : skillDirs)
     {
-        // Merge copy: files from the package overwrite, files the user added
-        // (e.g. a local library index) survive an update.
         const auto dest = skillsRoot.getChildFile (src.getFileName());
         if (! src.copyDirectoryTo (dest))
         {
@@ -819,23 +868,55 @@ juce::String InstallManager::installClaudeSkills (const RegistryPlugin& plugin,
         installed.add (src.getFileName());
     }
 
-    const auto packageDir = getPackageDir (plugin.slug);
+    // ── 2. Package content → package dir ────────────────────────────────────
+    const auto packageDir = getPackageDir (plugin);
+    const auto legacyDir  = getLegacyPackageDir (plugin.slug);
 
-    // Skills dropped by a newer package stay listed, so uninstall still removes them.
-    juce::StringArray previous;
-    previous.addLines (packageDir.getChildFile (kInstalledSkillsFile).loadFileAsString());
-    installed.mergeArray (previous);
-    installed.removeEmptyStrings();
-
-    // Keep a copy of the package (README, install script, requirements) next to the list
-    // of installed skills, so uninstall removes exactly these folders.
-    packageDir.deleteRecursively();
-    if (! packageRoot.copyDirectoryTo (packageDir))
+    if (! packageDir.createDirectory())
     {
         outDetail = packageDir.getFullPathName();
-        return "Could not save the package copy.";
+        return "Could not create " + packageDir.getFullPathName() + ".";
     }
+
+    // Previous lists (this layout, or the 0.2.2 one under %APPDATA%).
+    auto previousSkills = readList (packageDir.getChildFile (kInstalledSkillsFile));
+    previousSkills.mergeArray (readList (legacyDir.getChildFile (kLegacySkillsFile)));
+    const auto previousFiles = readList (packageDir.getChildFile (kPackageFilesFile));
+
+    juce::Array<juce::File> files;
+    packageRoot.findChildFiles (files, juce::File::findFiles, true);
+
+    juce::StringArray packageFiles;
+    for (auto& f : files)
+    {
+        const auto rel  = f.getRelativePathFrom (packageRoot).replaceCharacter ('\\', '/');
+        const auto dest = packageDir.getChildFile (rel);
+        dest.getParentDirectory().createDirectory();
+        if (! f.copyFileTo (dest))
+        {
+            outDetail = "Target: " + dest.getFullPathName()
+                      + "\nA file may be open in another program.";
+            return "Copy failed in " + packageDir.getFullPathName() + ".";
+        }
+        packageFiles.add (rel);
+    }
+
+    // Files the previous version delivered and this one no longer does.
+    for (auto& rel : previousFiles)
+        if (! packageFiles.contains (rel, true))
+            if (auto f = childFromList (packageDir, rel); f.existsAsFile())
+                f.deleteFile();
+
+    // Skills dropped by a newer package stay listed, so uninstall still removes them.
+    installed.mergeArray (previousSkills);
+    installed.removeEmptyStrings();
+
     packageDir.getChildFile (kInstalledSkillsFile).replaceWithText (installed.joinIntoString ("\n"));
+    packageDir.getChildFile (kPackageFilesFile).replaceWithText (packageFiles.joinIntoString ("\n"));
+
+    // The 0.2.2 copy under %APPDATA% is superseded once the package has its own folder.
+    if (legacyDir != packageDir && legacyDir.isDirectory())
+        legacyDir.deleteRecursively();
 
     tracker.recordInstall (plugin.id, plugin.latestVersion, packageDir);
     return {};
@@ -849,13 +930,14 @@ void InstallManager::uninstallSkills (RegistryPlugin plugin, ProgressCallback on
         p.message = "Removing skills…";
         post (onProgress, p);
 
-        auto packageDir = getPackageDir (plugin.slug);
+        auto packageDir = getPackageDir (plugin);
         if (auto entry = tracker.get (plugin.id))
             packageDir = juce::File (entry->installPath);
+        const auto legacyDir = getLegacyPackageDir (plugin.slug);
 
-        juce::StringArray names;
-        names.addLines (packageDir.getChildFile (kInstalledSkillsFile).loadFileAsString());
-        names.removeEmptyStrings();
+        auto names = readList (packageDir.getChildFile (kInstalledSkillsFile));
+        names.mergeArray (readList (packageDir.getChildFile (kLegacySkillsFile)));
+        names.mergeArray (readList (legacyDir.getChildFile (kLegacySkillsFile)));
 
         const auto skillsRoot = getClaudeSkillsDir();
         bool ok = true;
@@ -869,15 +951,37 @@ void InstallManager::uninstallSkills (RegistryPlugin plugin, ProgressCallback on
                 ok = dir.deleteRecursively() && ok;
         }
 
-        if (packageDir.isDirectory())
-            ok = packageDir.deleteRecursively() && ok;
+        if (packageDir == legacyDir)
+        {
+            // Manager-owned copy under %APPDATA%: nothing of the user's in there.
+            if (packageDir.isDirectory())
+                ok = packageDir.deleteRecursively() && ok;
+        }
+        else if (packageDir.isDirectory())
+        {
+            // Common folder: remove only the files the package delivered. Work files,
+            // per-PC config and the user's own notes stay.
+            for (auto& rel : readList (packageDir.getChildFile (kPackageFilesFile)))
+                if (auto f = childFromList (packageDir, rel); f.existsAsFile())
+                    ok = f.deleteFile() && ok;
+
+            packageDir.getChildFile (kInstalledSkillsFile).deleteFile();
+            packageDir.getChildFile (kPackageFilesFile).deleteFile();
+            removeEmptyDirs (packageDir);
+            if (packageDir.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
+                packageDir.deleteFile();
+
+            if (legacyDir.isDirectory())
+                legacyDir.deleteRecursively();
+        }
 
         tracker.recordUninstall (plugin.id);
 
         InstallProgress done; done.pluginId = plugin.id;
         done.stage   = ok ? InstallProgress::Stage::done : InstallProgress::Stage::failed;
-        done.message = ok ? "Uninstalled." : "Could not delete every skill folder.";
-        if (! ok) done.errorDetail = "Close Claude Code and anything using " + skillsRoot.getFullPathName() + ", then retry.";
+        done.message = ok ? "Uninstalled." : "Could not delete every installed file.";
+        if (! ok) done.errorDetail = "Close Claude Code and anything using " + skillsRoot.getFullPathName()
+                                   + " or " + packageDir.getFullPathName() + ", then retry.";
         post (onProgress, done);
     });
 }

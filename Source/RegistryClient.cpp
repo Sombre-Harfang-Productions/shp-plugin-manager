@@ -227,6 +227,14 @@ bool RegistryClient::parseManifest (const juce::String& json,
             p.assetPattern = v.getProperty ("asset_pattern", {}).toString();
             p.description  = v.getProperty ("description", {}).toString();
             p.iconUrl      = v.getProperty ("icon_url", {}).toString();
+            p.installDir   = v.getProperty ("install_dir", {}).toString().trim();
+
+            // install_dir must be an absolute folder, not a drive root, without "..".
+            if (p.installDir.isNotEmpty()
+                && (! juce::File::isAbsolutePath (p.installDir)
+                    || p.installDir.contains ("..")
+                    || juce::File (p.installDir).getParentDirectory() == juce::File (p.installDir)))
+                p.installDir = {};
 
             // slug names the package folder under %APPDATA%\SHP\manager\packages.
             const bool slugOk = p.slug.isNotEmpty()

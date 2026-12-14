@@ -44,6 +44,8 @@ struct RegistryPlugin
     // GitHub like plugins, but the zip holds skill folders (each with a SKILL.md) that
     // are installed into ~/.claude/skills instead of the VST3 directory.
     bool         isClaudeSkills { false };
+    juce::String installDir;        // "install_dir": common folder for the package content
+                                    // (e.g. C:\SHP\AIMixingAssistant); empty = %APPDATA% package copy
 };
 
 struct RegistryFetchResult

@@ -50,8 +50,10 @@ public:
     // Where Claude Code reads user skills: %CLAUDE_CONFIG_DIR%\skills, else ~/.claude/skills.
     static juce::File getClaudeSkillsDir();
 
-    // Copy of an installed skills package (README, scripts, list of installed skills).
-    static juce::File getPackageDir (const juce::String& slug);
+    // Folder that receives the package content: the manifest's install_dir, else a
+    // copy under %APPDATA%\SHP\manager\packages\<slug> (layout of manager 0.2.2).
+    static juce::File getPackageDir (const RegistryPlugin& plugin);
+    static juce::File getLegacyPackageDir (const juce::String& slug);
 
 private:
     void runInstallJob (RegistryPlugin plugin, ProgressCallback onProgress);
