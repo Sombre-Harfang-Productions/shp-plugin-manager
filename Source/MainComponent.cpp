@@ -50,6 +50,16 @@ public:
 
     int count() const { return (int) cards.size(); }
 
+    PluginCardComponent* find (const juce::String& id) const
+    {
+        for (auto& c : cards)
+            if (c->getPluginId() == id)
+                return c.get();
+        return nullptr;
+    }
+
+    template <typename Fn> void forEach (Fn&& fn) { for (auto& c : cards) fn (*c); }
+
 private:
     std::vector<std::unique_ptr<PluginCardComponent>> cards;
 };
@@ -300,7 +310,66 @@ void MainComponent::rebuildCards()
 
     cardList->setPlugins (std::move (infos),
                           [this] (const PluginInfo& i) { handleCardAction (i); });
+    applyProgressToCards();
     refreshBulkButtons();
+}
+
+namespace
+{
+// Short label for the card's action button while a job runs; sets outFraction (< 0 = no bar).
+juce::String busyLabelFor (const InstallProgress& p, double& outFraction)
+{
+    const auto pct = [&] { return juce::String (juce::roundToInt (p.fraction * 100.0)) + "%"; };
+    outFraction = -1.0;
+
+    switch (p.stage)
+    {
+        case InstallProgress::Stage::queued:      return "QUEUED";
+        case InstallProgress::Stage::verifying:   outFraction = p.fraction; return "CHECKING " + pct();
+        case InstallProgress::Stage::downloading: outFraction = p.fraction; return "INSTALLING " + pct();
+        case InstallProgress::Stage::extracting:  return "EXTRACTING";
+        case InstallProgress::Stage::copying:     return p.message.startsWith ("Removing") ? "REMOVING" : "INSTALLING";
+        case InstallProgress::Stage::done:
+        case InstallProgress::Stage::failed:      break;
+    }
+    return {};
+}
+}
+
+void MainComponent::trackProgress (const InstallProgress& p)
+{
+    if (p.stage == InstallProgress::Stage::done || p.stage == InstallProgress::Stage::failed)
+        activeJobs.erase (p.pluginId);
+    else
+        activeJobs[p.pluginId] = p;
+
+    if (auto* card = cardList->find (p.pluginId))
+    {
+        auto it = activeJobs.find (p.pluginId);
+        if (it == activeJobs.end())
+        {
+            card->clearBusy();
+        }
+        else
+        {
+            double frac = -1.0;
+            const auto label = busyLabelFor (it->second, frac);
+            card->setBusy (label, frac);
+        }
+    }
+}
+
+void MainComponent::applyProgressToCards()
+{
+    cardList->forEach ([this] (PluginCardComponent& card)
+    {
+        auto it = activeJobs.find (card.getPluginId());
+        if (it == activeJobs.end())
+            return;
+        double frac = -1.0;
+        const auto label = busyLabelFor (it->second, frac);
+        card.setBusy (label, frac);
+    });
 }
 
 void MainComponent::refreshBulkButtons()
@@ -330,6 +399,12 @@ void MainComponent::runBulkAction (bool updatesOnly)
     if (queue->empty())
         return;
 
+    for (auto& id : *queue)
+    {
+        InstallProgress q; q.pluginId = id; q.stage = InstallProgress::Stage::queued;
+        trackProgress (q);
+    }
+
     bulkInProgress = true;
     refreshBulkButtons();
     installNext (queue);
@@ -357,6 +432,7 @@ void MainComponent::installNext (std::shared_ptr<std::vector<juce::String>> queu
 
     installer.install (plugin, [this, name, queue] (InstallProgress p)
     {
+        trackProgress (p);
         loadStatusMessage = name + " — " + p.message;
         repaint();
 
@@ -397,6 +473,7 @@ void MainComponent::handleCardAction (const PluginInfo& info)
 
     auto onProgress = [this, pluginName = plugin.name] (InstallProgress p)
     {
+        trackProgress (p);
         loadStatusMessage = pluginName + " — " + p.message;
         repaint();
 
@@ -425,8 +502,12 @@ void MainComponent::handleCardAction (const PluginInfo& info)
     {
         case PluginInfo::Status::notInstalled:
         case PluginInfo::Status::updateAvailable:
+        {
+            InstallProgress q; q.pluginId = info.id; q.stage = InstallProgress::Stage::queued;
+            trackProgress (q);   // instant feedback; the job may wait behind another one
             installer.install (plugin, onProgress);
             break;
+        }
         case PluginInfo::Status::upToDate:
             if (plugin.isLibrary)
             {

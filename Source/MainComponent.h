@@ -37,6 +37,11 @@ private:
     void runBulkAction (bool updatesOnly);
     void installNext (std::shared_ptr<std::vector<juce::String>> queue);
 
+    // Per-card progress (survives card rebuilds, e.g. Refresh during a download)
+    void trackProgress (const InstallProgress& p);
+    void applyProgressToCards();
+    std::map<juce::String, InstallProgress> activeJobs;
+
     juce::TextButton refreshButton    { "Refresh" };
     juce::TextButton settingsButton   { "Settings" };
     juce::TextButton installAllButton { "Install All" };
