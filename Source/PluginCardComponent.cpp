@@ -51,7 +51,7 @@ PluginCardComponent::PluginCardComponent (PluginInfo i)
             actionButton.setColour (juce::TextButton::textColourOffId, dangerText);
         }
 
-        actionButton.onClick = [this] { if (onAction) onAction (info); };
+        actionButton.onClick = [this] { if (onAction && ! busy) onAction (info); };
     }
 
     // Manual button
@@ -71,6 +71,57 @@ PluginCardComponent::PluginCardComponent (PluginInfo i)
         changelogButton.setColour (juce::TextButton::textColourOffId, bone.withAlpha (0.86f));
         changelogButton.onClick = [this] { showChangelog(); };
     }
+}
+
+void PluginCardComponent::setBusy (const juce::String& label, double fraction)
+{
+    if (! busy)
+    {
+        idleButtonText = actionButton.getButtonText();
+        idleTextColour = actionButton.findColour (juce::TextButton::textColourOffId);
+        idleFillColour = actionButton.findColour (juce::TextButton::buttonColourId);
+        busy = true;
+        addAndMakeVisible (actionButton);
+        actionButton.setColour (juce::TextButton::buttonColourId,  updateAmber.withAlpha (0.06f));
+        actionButton.setColour (juce::TextButton::textColourOffId, updateAmber);
+        actionButton.setMouseCursor (juce::MouseCursor::WaitCursor);
+        resized();
+    }
+
+    actionButton.setButtonText (label);
+    busyFraction = fraction;
+    repaint();
+}
+
+void PluginCardComponent::clearBusy()
+{
+    if (! busy)
+        return;
+
+    busy = false;
+    busyFraction = -1.0;
+    actionButton.setButtonText (idleButtonText);
+    actionButton.setColour (juce::TextButton::buttonColourId,  idleFillColour);
+    actionButton.setColour (juce::TextButton::textColourOffId, idleTextColour);
+    actionButton.setMouseCursor (juce::MouseCursor::NormalCursor);
+    actionButton.setVisible (info.hasAction());
+    resized();
+    repaint();
+}
+
+void PluginCardComponent::paintOverChildren (juce::Graphics& g)
+{
+    if (! busy || busyFraction < 0.0 || ! actionButton.isVisible())
+        return;
+
+    const auto r = actionButton.getBounds().toFloat();
+    const auto frac = (float) juce::jlimit (0.0, 1.0, busyFraction);
+
+    // translucent fill behind the label + a solid bar along the bottom edge
+    g.setColour (updateAmber.withAlpha (0.16f));
+    g.fillRoundedRectangle (r.withWidth (r.getWidth() * frac), 3.0f);
+    g.setColour (updateAmber.withAlpha (0.85f));
+    g.fillRect (r.getX() + 2.0f, r.getBottom() - 3.0f, (r.getWidth() - 4.0f) * frac, 2.0f);
 }
 
 void PluginCardComponent::mouseEnter (const juce::MouseEvent&)
@@ -247,7 +298,7 @@ void PluginCardComponent::paint (juce::Graphics& g)
 
 void PluginCardComponent::resized()
 {
-    const bool hasAct = actionButton.isVisible();
+    const bool hasAct = actionButton.isVisible() || busy;
     const bool hasMn  = manualButton.isVisible();
     const bool hasCl  = changelogButton.isVisible();
 
@@ -258,7 +309,8 @@ void PluginCardComponent::resized()
 
     if (hasAct)
     {
-        const int actW = (info.status == PluginInfo::Status::upToDate) ? 78 : 68;
+        const int actW = busy ? 122
+                       : (info.status == PluginInfo::Status::upToDate) ? 78 : 68;
         actionButton.setBounds (row.removeFromRight (actW));
         if (hasMn || hasCl) row.removeFromRight (4);
     }

@@ -516,7 +516,10 @@ void InstallManager::runLibraryInstallJob (RegistryPlugin lib, ProgressCallback 
             return;
         }
 
-        postStage (InstallProgress::Stage::verifying, "Verifying " + f->path + "…", 0.0);
+        if (f->size > (juce::int64) 50 * 1000 * 1000)   // only worth a message for big files
+            postStage (InstallProgress::Stage::downloading,
+                       "Verifying " + f->path + "…",
+                       bytesToDownload > 0 ? (double) (bytesDone + f->size) / (double) bytesToDownload : 1.0);
         if (sha256Of (part) != f->sha256)
         {
             part.deleteFile();
