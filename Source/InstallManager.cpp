@@ -224,6 +224,28 @@ void InstallManager::runInstallJob (RegistryPlugin plugin, ProgressCallback onPr
         return;
     }
 
+    if (plugin.isClaudeSkills)
+    {
+        postStage (InstallProgress::Stage::copying, "Installing skills…");
+
+        juce::String detail;
+        const auto error = installClaudeSkills (plugin, extractDir, detail);
+        if (error.isNotEmpty())
+        {
+            fail (error, detail);
+            return;
+        }
+
+        workDir.deleteRecursively();
+
+        InstallProgress done;
+        done.pluginId = plugin.id;
+        done.stage    = InstallProgress::Stage::done;
+        done.message  = "Installed v" + plugin.latestVersion + " (restart Claude Code)";
+        post (onProgress, done);
+        return;
+    }
+
     auto extractedBundle = findSingleVst3Bundle (extractDir);
     if (! extractedBundle.isDirectory())
     {
@@ -690,4 +712,172 @@ bool InstallManager::downloadResumable (const juce::URL& url,
         return false;
     }
     return true;
+}
+
+// ── Claude Code skills packages ─────────────────────────────────────────────
+
+namespace
+{
+constexpr const char* kInstalledSkillsFile = "installed-skills.txt";
+}
+
+juce::File InstallManager::getClaudeSkillsDir()
+{
+    const auto configDir = juce::SystemStats::getEnvironmentVariable ("CLAUDE_CONFIG_DIR", {}).trim();
+    if (configDir.isNotEmpty() && juce::File::isAbsolutePath (configDir))
+        return juce::File (configDir).getChildFile ("skills");
+
+    return juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+        .getChildFile (".claude")
+        .getChildFile ("skills");
+}
+
+juce::File InstallManager::getPackageDir (const juce::String& slug)
+{
+    return VersionTracker::getStateFile().getParentDirectory()
+        .getChildFile ("packages")
+        .getChildFile (sanitize (slug));
+}
+
+juce::Array<juce::File> InstallManager::findSkillDirs (const juce::File& dir)
+{
+    juce::Array<juce::File> skillFiles;
+    dir.findChildFiles (skillFiles, juce::File::findFiles, true, "SKILL.md");
+
+    juce::Array<juce::File> skillDirs;
+    for (auto& f : skillFiles)
+    {
+        const auto parent = f.getParentDirectory();
+        if (parent == dir)
+            continue;   // a SKILL.md at the archive root has no folder name to install under
+
+        bool nested = false;
+        for (auto& other : skillFiles)
+        {
+            const auto otherDir = other.getParentDirectory();
+            if (otherDir != parent && otherDir != dir && parent.isAChildOf (otherDir))
+            {
+                nested = true;   // e.g. an example SKILL.md inside another skill
+                break;
+            }
+        }
+
+        if (! nested)
+            skillDirs.addIfNotAlreadyThere (parent);
+    }
+    return skillDirs;
+}
+
+juce::String InstallManager::installClaudeSkills (const RegistryPlugin& plugin,
+                                                  const juce::File& extractDir,
+                                                  juce::String& outDetail)
+{
+    const auto skillDirs = findSkillDirs (extractDir);
+    if (skillDirs.isEmpty())
+    {
+        outDetail = "No folder containing a SKILL.md in the archive.";
+        return "Skills not found in archive.";
+    }
+
+    for (auto& src : skillDirs)
+    {
+        if (sanitize (src.getFileName()) != src.getFileName())
+        {
+            outDetail = "Unexpected skill folder name: " + src.getFileName();
+            return "Invalid skills package.";
+        }
+    }
+
+    // Package root: the single top-level folder of the archive, if there is one.
+    auto packageRoot = extractDir;
+    {
+        juce::Array<juce::File> top;
+        extractDir.findChildFiles (top, juce::File::findFilesAndDirectories, false);
+        if (top.size() == 1 && top[0].isDirectory())
+            packageRoot = top[0];
+    }
+
+    const auto skillsRoot = getClaudeSkillsDir();
+    if (! skillsRoot.createDirectory())
+    {
+        outDetail = skillsRoot.getFullPathName();
+        return "Could not create the Claude Code skills folder.";
+    }
+
+    juce::StringArray installed;
+    for (auto& src : skillDirs)
+    {
+        // Merge copy: files from the package overwrite, files the user added
+        // (e.g. a local library index) survive an update.
+        const auto dest = skillsRoot.getChildFile (src.getFileName());
+        if (! src.copyDirectoryTo (dest))
+        {
+            outDetail = "Target: " + dest.getFullPathName()
+                      + "\nA file may be open in another program.";
+            return "Copy failed for skill " + src.getFileName() + ".";
+        }
+        installed.add (src.getFileName());
+    }
+
+    const auto packageDir = getPackageDir (plugin.slug);
+
+    // Skills dropped by a newer package stay listed, so uninstall still removes them.
+    juce::StringArray previous;
+    previous.addLines (packageDir.getChildFile (kInstalledSkillsFile).loadFileAsString());
+    installed.mergeArray (previous);
+    installed.removeEmptyStrings();
+
+    // Keep a copy of the package (README, install script, requirements) next to the list
+    // of installed skills, so uninstall removes exactly these folders.
+    packageDir.deleteRecursively();
+    if (! packageRoot.copyDirectoryTo (packageDir))
+    {
+        outDetail = packageDir.getFullPathName();
+        return "Could not save the package copy.";
+    }
+    packageDir.getChildFile (kInstalledSkillsFile).replaceWithText (installed.joinIntoString ("\n"));
+
+    tracker.recordInstall (plugin.id, plugin.latestVersion, packageDir);
+    return {};
+}
+
+void InstallManager::uninstallSkills (RegistryPlugin plugin, ProgressCallback onProgress)
+{
+    pool.addJob ([this, plugin = std::move (plugin), onProgress = std::move (onProgress)]() mutable
+    {
+        InstallProgress p; p.pluginId = plugin.id; p.stage = InstallProgress::Stage::copying;
+        p.message = "Removing skills…";
+        post (onProgress, p);
+
+        auto packageDir = getPackageDir (plugin.slug);
+        if (auto entry = tracker.get (plugin.id))
+            packageDir = juce::File (entry->installPath);
+
+        juce::StringArray names;
+        names.addLines (packageDir.getChildFile (kInstalledSkillsFile).loadFileAsString());
+        names.removeEmptyStrings();
+
+        const auto skillsRoot = getClaudeSkillsDir();
+        bool ok = true;
+        for (auto& name : names)
+        {
+            if (sanitize (name) != name || name == "." || name == "..")
+                continue;   // never follow an odd name out of the skills folder
+
+            const auto dir = skillsRoot.getChildFile (name);
+            if (dir.isDirectory() && dir.getChildFile ("SKILL.md").existsAsFile())
+                ok = dir.deleteRecursively() && ok;
+        }
+
+        if (packageDir.isDirectory())
+            ok = packageDir.deleteRecursively() && ok;
+
+        tracker.recordUninstall (plugin.id);
+
+        InstallProgress done; done.pluginId = plugin.id;
+        done.stage   = ok ? InstallProgress::Stage::done : InstallProgress::Stage::failed;
+        done.message = ok ? "Uninstalled." : "Could not delete every skill folder.";
+        if (! ok) done.errorDetail = "Close Claude Code and anything using " + skillsRoot.getFullPathName() + ", then retry.";
+        post (onProgress, done);
+    });
 }

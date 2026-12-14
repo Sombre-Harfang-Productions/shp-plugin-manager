@@ -224,10 +224,14 @@ PluginInfo MainComponent::toPluginInfo (const RegistryPlugin& r) const
                          + (extra.isNotEmpty() ? juce::String::fromUTF8 ("  \xc2\xb7  ") + extra : juce::String());
     }
 
+    if (r.isClaudeSkills)
+        info.description = "[Claude Code] " + info.description;
+
     juce::String targetVersion = info.installedVersion.isNotEmpty() ? info.installedVersion : info.latestVersion;
     if (targetVersion.isNotEmpty() && r.githubRepo.isNotEmpty())
     {
-        juce::String bundleBase = r.vst3BundleName;
+        // Manual asset: "<bundle or display name> - Manual v<ver>.pdf", spaces as dots.
+        juce::String bundleBase = r.vst3BundleName.isNotEmpty() ? r.vst3BundleName : r.name;
         if (bundleBase.endsWithIgnoreCase(".vst3"))
             bundleBase = bundleBase.dropLastCharacters(5);
         
@@ -301,7 +305,7 @@ void MainComponent::rebuildCards()
     {
         auto info = toPluginInfo (r);
         ++totalCount;
-        if (info.status == PluginInfo::Status::notInstalled && ! r.isLibrary) ++installableCount;
+        if (info.status == PluginInfo::Status::notInstalled && ! r.isLibrary && ! r.isClaudeSkills) ++installableCount;
         if (info.status == PluginInfo::Status::updateAvailable) ++updatableCount;
         if (info.status == PluginInfo::Status::upToDate
             || info.status == PluginInfo::Status::updateAvailable) ++installedCount;
@@ -392,6 +396,8 @@ void MainComponent::runBulkAction (bool updatesOnly)
         auto info = toPluginInfo (r);
         if (! updatesOnly && r.isLibrary)
             continue;   // libraries are big: install them one by one, on purpose
+        if (! updatesOnly && r.isClaudeSkills)
+            continue;   // only useful with Claude Code: opt in one by one
         if (updatesOnly ? info.status == PluginInfo::Status::updateAvailable
                         : info.status == PluginInfo::Status::notInstalled)
             queue->push_back (id);
@@ -525,6 +531,11 @@ void MainComponent::handleCardAction (const PluginInfo& info)
                         if (buttonIndex == 0)
                             installer.uninstall (id, {}, onProgress);
                     });
+                break;
+            }
+            if (plugin.isClaudeSkills)
+            {
+                installer.uninstallSkills (plugin, onProgress);
                 break;
             }
             installer.uninstall (info.id, plugin.vst3BundleName, onProgress);
