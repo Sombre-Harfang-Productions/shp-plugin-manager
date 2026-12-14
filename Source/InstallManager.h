@@ -44,11 +44,17 @@ public:
                     const juce::String& vst3BundleName,
                     ProgressCallback onProgress);
 
-    // Removes the skill folders a Claude Code skills package installed, and its package copy.
+    // Removes the skill folders a skills package installed (every agent), and its package files.
     void uninstallSkills (RegistryPlugin plugin, ProgressCallback onProgress);
 
     // Where Claude Code reads user skills: %CLAUDE_CONFIG_DIR%\skills, else ~/.claude/skills.
     static juce::File getClaudeSkillsDir();
+
+    // Cross-tool user skills folder ~/.agents/skills, read by Antigravity (app and CLI) and Gemini CLI.
+    static juce::File getSharedAgentSkillsDir();
+
+    // Every agent skills folder a skills package is installed into (Claude Code, then the shared one).
+    static juce::Array<juce::File> getAgentSkillsDirs();
 
     // Folder that receives the package content: the manifest's install_dir, else a
     // copy under %APPDATA%\SHP\manager\packages\<slug> (layout of manager 0.2.2).
