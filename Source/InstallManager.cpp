@@ -268,12 +268,13 @@ void InstallManager::runInstallJob (RegistryPlugin plugin, ProgressCallback onPr
     const auto destBundle = settings.getInstallPath().getChildFile (plugin.vst3BundleName);
 
     bool installed = false;
-    if (settings.installPathRequiresElevation())
+    if (settings.installPathRequiresElevation() && ! ElevationHelper::isProcessElevated())
     {
-        installed = ElevationHelper::runElevatedCopy (extractedBundle, destBundle);
+        juce::String elevError;
+        installed = ElevationHelper::runElevatedCopy (extractedBundle, destBundle, elevError);
         if (! installed)
         {
-            fail ("Elevated install failed (UAC denied or copy error).");
+            fail ("Elevated install failed.", elevError);
             return;
         }
     }
